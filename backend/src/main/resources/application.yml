@@ -26,5 +26,6 @@ server:
     include-message: never
     include-stacktrace: never
 atlas:
+  time-zone: ${ATLAS_TIME_ZONE:Asia/Kolkata}
   document-storage-path: ${DOCUMENT_STORAGE_PATH:./.local/documents}
   organization-name: ${ATLAS_ORGANIZATION_NAME:Local Development}

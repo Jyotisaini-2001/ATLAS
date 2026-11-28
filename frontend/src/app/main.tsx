@@ -9,13 +9,15 @@ import { KnowledgeLibrary } from '../features/knowledge/KnowledgeLibrary';
 import { KnowledgeDetail } from '../features/knowledge/KnowledgeDetail';
 import { Documents } from '../features/documents/Documents';
 import { DocumentDetail } from '../features/documents/DocumentDetail';
+import { Dashboard } from '../features/dashboard/Dashboard';
 import '../styles/index.css';
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10000 } } });
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode><QueryClientProvider client={client}><BrowserRouter><Routes>
     <Route element={<Layout />}>
-      <Route index element={<Navigate to="/rfps" replace />} />
+      <Route index element={<Navigate to="/dashboard" replace />} />
+      <Route path="dashboard" element={<Dashboard />} />
       <Route path="rfps" element={<ProjectList />} />
       <Route path="rfps/:id" element={<ProjectDetail />} />
       <Route path="knowledge" element={<KnowledgeLibrary />} />

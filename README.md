@@ -11,7 +11,30 @@ Enterprise RFP & Knowledge Intelligence Platform. Java 21 / Spring Boot 3 / Post
 - Question CRUD with section and display order.
 - React project list and questionnaire workspace, including empty/loading/error states.
 
-The Knowledge Library and document uploads are implemented as Phase 2 features (see below). AI responses, authentication, reviewer approval, and dashboard analytics are future work. Project and knowledge statuses are editable tracking fields; they do not represent an enforced human approval workflow. No AI or fabricated response data is included.
+The Dashboard, Knowledge Library, and document uploads are implemented as Phase 2 features (see below). AI responses, authentication, and reviewer approval remain future work. Project and knowledge statuses are editable tracking fields; they do not represent an enforced human approval workflow. No AI or fabricated response data is included.
+
+## Dashboard
+
+Open [Dashboard](http://127.0.0.1:5173/dashboard), now the default home page. All counts come from PostgreSQL for the configured local organization. The dashboard includes project/question totals, active and completed projects, document/knowledge counts, project status breakdown and completion percentage, overdue/upcoming deadlines, knowledge review reminders, and up to eight recently updated records. Navigation links open existing project, knowledge, and document screens. Loading, error/retry, and empty states are included. It refreshes every 30 seconds while visible, refetches when revisited, and has a manual refresh button.
+
+The read-only endpoint is `GET /api/dashboard`. It returns `generatedAt`, `asOfDate`, `timeZone`, `deadlineWindowEnd`, `projects`, `library`, `responses`, `deadlines`, and `recentItems`. A read-only repeatable-read transaction gives a consistent snapshot across its aggregate queries. The implementation uses a dedicated controller/service/repository module and JDBC aggregate queries, without fetching complete document/knowledge bodies or introducing dependencies or tables.
+
+Metric definitions:
+
+- **Total projects:** all projects in the workspace. **Active:** every project not marked `COMPLETED`, including Draft and Approved.
+- **Completion rate:** completed projects / total projects × 100, rounded to one decimal; 0% for an empty workspace. This is a project-level measure, not question/answer progress.
+- **Questions:** all questions across the workspace's projects, including completed projects. They are not counted as pending answers.
+- **Documents/knowledge:** headline counts exclude archived records. Archived totals are separately returned by the API. Documents with text have a non-null extracted preview; approved knowledge is manually marked `APPROVED`.
+- **Overdue:** open projects with deadlines strictly before `asOfDate`. **Due soon:** open projects with deadlines from `asOfDate` through `asOfDate + 7 days`, both inclusive. No deadline and Completed projects are excluded. The deadline list shows up to six matching overdue/upcoming projects, earliest first; total counters are not capped.
+- **Knowledge reviews due:** active (non-Archived) entries whose review date is today or earlier. This reminder does not change status and can overlap the Outdated count.
+- **Recently updated:** latest state of up to eight project, question, document, or knowledge records. Archived records may appear with their current status. Each record appears once; hard-deleted projects/questions disappear. This is not an audit/event history. Question links open the parent project. Internal paths and full source text are not included.
+- **Response metrics:** `responses.available` is false and `pendingResponses`, `completedResponses`, and `questionsAwaitingReview` are null. The UI labels them Not available yet because response generation and reviewer workflows do not exist. No invented zeroes or estimated answer progress are shown.
+
+Set `ATLAS_TIME_ZONE` to an IANA timezone for deadline/review boundaries (default `Asia/Kolkata`). Dates come from an injected Java Clock so tests can verify midnight/timezone boundaries deterministically. Existing setups need no environment changes because the default is provided. This setting does not add authenticated organization/user preferences; the app remains local development only.
+
+Dashboard tests verify empty workspaces, real aggregates and archive exclusions, timezone/deadline boundary cases, project completion updates, cross-organization isolation, ordered/bounded recent records, and bounded deadline lists. The five dashboard integration tests use a fixed clock and rolled-back fixtures in `atlas_test`.
+
+Verified locally on 28 November 2026: all 31 backend tests pass (23 PostgreSQL integration tests and eight extraction tests), and the frontend TypeScript check/production build passes. Browser checks covered the root-to-dashboard redirect, live workspace counts, document navigation and return, manual refresh, desktop layout, and mobile layout. No dashboard demo data is seeded.
 
 ## Document uploads
 
