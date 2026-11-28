@@ -37,6 +37,7 @@ public class DocumentController {
     @PutMapping("/{id}") public DocumentView update(@PathVariable UUID id, @Valid @RequestBody Metadata metadata) { return service.update(id, metadata); }
     @DeleteMapping("/{id}") public ResponseEntity<Void> archive(@PathVariable UUID id) { service.archive(id); return ResponseEntity.noContent().build(); }
     @PostMapping("/{id}/restore") public DocumentView restore(@PathVariable UUID id) { return service.restore(id); }
+    @PostMapping("/{id}/extract") public DocumentDetail extract(@PathVariable UUID id) { return service.extract(id); }
     @GetMapping("/{id}/download") public ResponseEntity<Resource> download(@PathVariable UUID id) {
         var download = service.download(id);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).contentLength(download.size())

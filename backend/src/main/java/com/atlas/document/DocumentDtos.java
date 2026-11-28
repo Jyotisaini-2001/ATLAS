@@ -17,12 +17,13 @@ public final class DocumentDtos {
 
     public record DocumentView(UUID id, String title, String fileName, String format, long sizeBytes,
         String category, String description, List<String> tags, boolean archived,
-        String textStatus, boolean textTruncated, Instant createdAt, Instant updatedAt) {
+        String textStatus, boolean textTruncated, Instant createdAt, Instant updatedAt, String extractionMessage) {
         static DocumentView from(Document document) {
             return new DocumentView(document.getId(), document.title, document.fileName, document.format,
                 document.sizeBytes, document.category, document.description, List.copyOf(document.tags),
-                document.archived, document.extractedText == null ? "STORED" : "TEXT_READY",
-                document.textTruncated, document.getCreatedAt(), document.getUpdatedAt());
+                document.archived, document.extractionStatus != null ? document.extractionStatus
+                    : document.extractedText == null ? "STORED" : "TEXT_READY",
+                document.textTruncated, document.getCreatedAt(), document.getUpdatedAt(), document.extractionMessage);
         }
     }
 

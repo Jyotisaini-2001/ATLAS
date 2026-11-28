@@ -133,9 +133,10 @@ class DocumentIntegrationTest {
         mvc.perform(get("/api/documents/" + id + "/download")).andExpect(content().bytes(content.getBytes()));
     }
 
-    @Test void binaryFilesAreStoredWithoutClaimingTextExtraction() throws Exception {
+    @Test void malformedPdfIsKeptWithoutClaimingTextExtraction() throws Exception {
         String id = upload("reference.pdf", "%PDF-1.4\n%%EOF", "Reference PDF").get("id").asText();
-        mvc.perform(get("/api/documents/" + id)).andExpect(jsonPath("$.document.textStatus").value("STORED"))
+        mvc.perform(get("/api/documents/" + id)).andExpect(jsonPath("$.document.textStatus").value("FAILED"))
+            .andExpect(jsonPath("$.document.extractionMessage").isNotEmpty())
             .andExpect(jsonPath("$.extractedText").isEmpty());
         mvc.perform(post("/api/documents/" + id + "/knowledge").contentType(MediaType.APPLICATION_JSON)
             .content("{\"title\":\"Import\",\"content\":\"Claim\",\"category\":\"General\",\"status\":\"DRAFT\",\"tags\":[]}"))
@@ -167,7 +168,7 @@ class DocumentIntegrationTest {
         mvc.perform(get("/api/documents").param("sort", "storageKey")).andExpect(status().isBadRequest());
     }
 
-    @Test void officeContainersRoundTripWithoutTextExtraction() throws Exception {
+    @Test void officeContainersRoundTripWithAccurateExtractionStatus() throws Exception {
         for (String extension : List.of("docx", "xlsx")) {
             var bytes = new java.io.ByteArrayOutputStream();
             try (var zip = new java.util.zip.ZipOutputStream(bytes)) {
@@ -180,10 +181,53 @@ class DocumentIntegrationTest {
             var response = mvc.perform(multipart("/api/documents")
                 .file(new MockMultipartFile("file", "office." + extension, "application/octet-stream", original))
                 .file(metadata("Office source"))).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.textStatus").value("STORED"))
+                .andExpect(jsonPath("$.textStatus").value(extension.equals("docx") ? "FAILED" : "STORED"))
                 .andReturn().getResponse().getContentAsString();
             String id = json.readTree(response).get("id").asText();
             mvc.perform(get("/api/documents/" + id + "/download")).andExpect(content().bytes(original));
         }
+    }
+
+    @Test void pdfAndDocxUploadsExtractAndImportAsDraftKnowledge() throws Exception {
+        for (String format : List.of("pdf", "docx")) {
+            byte[] bytes = format.equals("pdf") ? ExtractionFixtures.pdf("Source guidance", 2, false)
+                : ExtractionFixtures.docx("Source guidance", true);
+            var response = mvc.perform(multipart("/api/documents")
+                .file(new MockMultipartFile("file", "guidance." + format, "application/octet-stream", bytes))
+                .file(metadata("Guidance source"))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.textStatus").value("TEXT_READY")).andReturn().getResponse().getContentAsString();
+            String id = json.readTree(response).get("id").asText();
+            var detail = mvc.perform(get("/api/documents/" + id)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+            assertTrue(json.readTree(detail).get("extractedText").asText().contains("Source guidance"));
+            mvc.perform(post("/api/documents/" + id + "/knowledge").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("title", "Reviewed source", "content", "Source guidance",
+                    "category", "Security", "status", "DRAFT", "tags", List.of()))))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.sourceDocumentId").value(id))
+                .andExpect(jsonPath("$.status").value("DRAFT"));
+            mvc.perform(get("/api/documents/" + id + "/download")).andExpect(content().bytes(bytes));
+        }
+    }
+
+    @Test void legacyStoredDocumentCanBeExtractedAndArchivedDocumentsAreProtected() throws Exception {
+        String id = upload("legacy.pdf", "%PDF-1.4\n%%EOF", "Legacy PDF").get("id").asText();
+        var entity = documents.findById(UUID.fromString(id)).orElseThrow();
+        entity.extractionStatus = null; entity.extractionMessage = null;
+        documents.saveAndFlush(entity);
+        mvc.perform(get("/api/documents/" + id)).andExpect(jsonPath("$.document.textStatus").value("STORED"));
+        // Replace only the test fixture's bytes to simulate a pre-feature stored PDF.
+        byte[] original = ExtractionFixtures.pdf("Existing upload text", 1, false);
+        Files.write(STORAGE.resolve(entity.storageKey), original);
+        entity.sizeBytes = original.length; documents.saveAndFlush(entity);
+        mvc.perform(post("/api/documents/" + id + "/extract")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.document.textStatus").value("TEXT_READY"));
+        mvc.perform(delete("/api/documents/" + id)).andExpect(status().isNoContent());
+        mvc.perform(post("/api/documents/" + id + "/extract")).andExpect(status().isConflict());
+        mvc.perform(post("/api/documents/" + UUID.randomUUID() + "/extract")).andExpect(status().isNotFound());
+        var other = new Document(); other.organization = organizations.saveAndFlush(new Organization("Other extraction " + UUID.randomUUID()));
+        other.title = "Private"; other.fileName = "private.pdf"; other.storageKey = UUID.randomUUID() + ".bin";
+        other.format = "PDF"; other.category = "Private";
+        mvc.perform(post("/api/documents/" + documents.saveAndFlush(other).getId() + "/extract"))
+            .andExpect(status().isNotFound());
     }
 }

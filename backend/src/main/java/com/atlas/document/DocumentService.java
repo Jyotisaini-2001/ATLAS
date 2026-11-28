@@ -5,7 +5,6 @@ import com.atlas.config.DevelopmentOrganization;
 import com.atlas.knowledge.*;
 import static com.atlas.document.DocumentDtos.*;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.charset.*;
 import java.util.*;
 import org.springframework.core.io.Resource;
@@ -26,11 +25,12 @@ public class DocumentService {
     private final DocumentStorage storage;
     private final DevelopmentOrganization organization;
     private final KnowledgeService knowledge;
+    private final DocumentTextExtractor extractor;
 
     public DocumentService(DocumentRepository documents, DocumentStorage storage,
-            DevelopmentOrganization organization, KnowledgeService knowledge) {
+            DevelopmentOrganization organization, KnowledgeService knowledge, DocumentTextExtractor extractor) {
         this.documents = documents; this.storage = storage;
-        this.organization = organization; this.knowledge = knowledge;
+        this.organization = organization; this.knowledge = knowledge; this.extractor = extractor;
     }
 
     private Document document(UUID id) {
@@ -87,34 +87,20 @@ public class DocumentService {
         }
         try {
             byte[] bytes = file.getBytes();
-            String text = null;
-            if (extension.equals("TXT") || extension.equals("MD")) {
-                try {
-                    text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
-                } catch (CharacterCodingException exception) {
-                    throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Text files must use UTF-8 encoding.");
-                }
-                if (text.startsWith("\uFEFF")) text = text.substring(1);
-                if (text.indexOf('\0') >= 0 || text.isBlank()) {
-                    throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Upload a nonblank text file without binary content.");
-                }
-            } else if (extension.equals("PDF")) {
+            if (extension.equals("PDF")) {
                 if (bytes.length < 5 || !new String(bytes, 0, 5, StandardCharsets.US_ASCII).equals("%PDF-")) {
                     throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "The file does not have a PDF header.");
                 }
-            } else if (bytes.length < 4 || bytes[0] != 'P' || bytes[1] != 'K' || bytes[2] != 3 || bytes[3] != 4) {
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Office files must use the DOCX or XLSX ZIP container format.");
+            } else if (extension.equals("DOCX") || extension.equals("XLSX")) {
+                boolean zip = bytes.length >= 4 && bytes[0] == 'P' && bytes[1] == 'K' && bytes[2] == 3 && bytes[3] == 4;
+                if (!zip && !(extension.equals("DOCX") && DocumentTextExtractor.isOle(bytes))) {
+                    throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Upload a valid DOCX or XLSX container.");
+                }
             }
             var document = new Document();
             document.organization = organization.current();
             document.fileName = name; document.format = extension; document.sizeBytes = bytes.length;
-            document.textTruncated = text != null && text.length() > 50000;
-            if (text != null) {
-                int end = Math.min(50000, text.length());
-                if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
-                document.extractedText = text.substring(0, end);
-            }
+            applyExtraction(document, extractor.extract(extension, bytes));
             apply(document, metadata);
             document.storageKey = storage.write(bytes);
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -125,6 +111,32 @@ public class DocumentService {
             return DocumentView.from(documents.saveAndFlush(document));
         } catch (IOException exception) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "The document could not be stored.");
+        }
+    }
+
+    private void applyExtraction(Document document, DocumentTextExtractor.Extraction result) {
+        document.extractedText = result.text();
+        document.textTruncated = result.truncated();
+        document.extractionStatus = result.status();
+        document.extractionMessage = result.message();
+    }
+
+    @Transactional
+    public DocumentDetail extract(UUID id) {
+        var document = document(id);
+        if (document.archived) throw new ResponseStatusException(HttpStatus.CONFLICT, "Restore the document before extracting text.");
+        if (!Set.of("TXT", "MD", "PDF", "DOCX").contains(document.format)) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Text extraction for this format is not available yet.");
+        }
+        try (var input = storage.read(document.storageKey).getInputStream()) {
+            byte[] bytes = input.readNBytes((int) MAX_SIZE + 1);
+            if (bytes.length > MAX_SIZE) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Files must be 10 MiB or smaller.");
+            applyExtraction(document, extractor.extract(document.format, bytes));
+            document.markEdited();
+            documents.saveAndFlush(document);
+            return new DocumentDetail(DocumentView.from(document), document.extractedText);
+        } catch (IOException exception) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "The stored document could not be read.");
         }
     }
 
@@ -152,7 +164,7 @@ public class DocumentService {
     @Transactional public KnowledgeDtos.EntryView importKnowledge(UUID id, KnowledgeDtos.EntryInput input) {
         var document = document(id);
         if (document.archived) throw new ResponseStatusException(HttpStatus.CONFLICT, "Restore the document before importing knowledge.");
-        if (document.extractedText == null) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Text extraction is currently available for TXT and Markdown only.");
+        if (document.extractedText == null) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "No extracted text is available. Extract readable text before importing knowledge.");
         return knowledge.createFromDocument(document, input);
     }
 }

@@ -17,9 +17,9 @@ The Knowledge Library and document uploads are implemented as Phase 2 features (
 
 Open [Documents](http://127.0.0.1:5173/documents). Upload a nonempty PDF, DOCX, XLSX, UTF-8 TXT, or Markdown (`.md`) file up to **10 MiB**, with a title, category, optional description, and tags. Search, format filtering, archive filtering, sorting, and pagination are available. Edit metadata, download the original, archive, and restore documents from their detail page.
 
-TXT/Markdown files have text extraction and a plain-text preview. The preview is limited to 50,000 characters, with an explicit notice when truncated; the original download stays complete. Invalid UTF-8 and binary/blank text are rejected. PDF and Office files are stored and downloadable with **Stored only** status. PDF headers and Office ZIP signatures are checked, but these formats are not parsed yet. File replacement/version history and specialized parsing remain later work. No document-processing libraries have been added.
+PDF, DOCX, TXT, and Markdown files have text extraction and a plain-text preview. The preview is limited to 50,000 characters, with an explicit notice when truncated; the original download stays complete. Invalid UTF-8 and binary/blank text files are rejected. PDF and DOCX parsing failures leave the uploaded original available with an explicit extraction status. XLSX remains stored/downloadable only. File replacement/version history and OCR remain later work.
 
-For TXT/Markdown, choose **Add to knowledge library** to review and edit the extracted text before saving. The knowledge entry starts as Draft and retains its source document ID and file name. Archiving a document preserves the file and knowledge links; restore it before importing additional knowledge. Imports are snapshots: later metadata edits do not overwrite existing knowledge, and multiple reviewed entries can come from one document.
+For successfully extracted PDF/DOCX/TXT/Markdown files, choose **Add to knowledge library** to review and edit the extracted text before saving. The knowledge entry starts as Draft and retains its source document ID and file name. Archiving a document preserves the file and knowledge links; restore it before importing additional knowledge. Imports are snapshots: later metadata edits do not overwrite existing knowledge, and multiple reviewed entries can come from one document.
 
 Files are stored on the local filesystem under generated UUID names; original names are metadata only. Metadata and extracted text are stored in PostgreSQL. A failed/rolled-back database transaction cleans up the new file. Downloads use attachment disposition and `application/octet-stream` rather than serving uploaded content inline. Document and download APIs use the same local organization scope as the rest of ATLAS.
 
@@ -36,15 +36,35 @@ Configure the storage location using `DOCUMENT_STORAGE_PATH`. The default is `./
 | GET | `/api/documents/{id}/download` | Original bytes as an attachment |
 | DELETE | `/api/documents/{id}` | Archive without removing files/source links (204) |
 | POST | `/api/documents/{id}/restore` | Restore an archived document |
+| POST | `/api/documents/{id}/extract` | Extract/re-extract text from a stored original |
 | POST | `/api/documents/{id}/knowledge` | Create reviewed Draft knowledge linked to the document |
 
-Upload parts: `file` (binary) and `metadata` (`application/json`) containing `title`, `category`, `description`, and `tags`. The metadata PUT uses the same JSON object. Limits: title/file name 200 characters, category 100, description 2,000, and up to 20 tags of 50 characters. File names containing path separators/control characters are rejected; client MIME types are not trusted. Empty files return 400, oversized files 413, unsupported extensions 415, and invalid text/signatures 422. Missing upload parts return 400.
+Upload parts: `file` (binary) and `metadata` (`application/json`) containing `title`, `category`, `description`, and `tags`. The metadata PUT uses the same JSON object. Limits: title/file name 200 characters, category 100, description 2,000, and up to 20 tags of 50 characters. File names containing path separators/control characters are rejected; client MIME types are not trusted. Empty files return 400, oversized files 413, unsupported extensions 415, and invalid UTF-8 text or missing format signatures 422. A PDF/DOCX with a recognized container but unreadable content is kept with an extraction error status instead of rejecting the upload. Missing upload parts return 400.
 
-List parameters: `search` (title, file name, description, tags), `category` (case-insensitive exact), `format`, `archived` (false by default), `page`, `size` (1–100), and `sort` (`createdAt`, `updatedAt`, `title`, or `sizeBytes`). Title sorts ascending; others descending. The pagination response matches the RFP and knowledge APIs. The detail response's `document.textStatus` is `TEXT_READY` or `STORED`, independent of its `archived` flag. Storage paths are not exposed in DTOs.
+List parameters: `search` (title, file name, description, tags), `category` (case-insensitive exact), `format`, `archived` (false by default), `page`, `size` (1–100), and `sort` (`createdAt`, `updatedAt`, `title`, or `sizeBytes`). Title sorts ascending; others descending. The pagination response matches the RFP and knowledge APIs. The detail response's `document.textStatus` is independent of its `archived` flag; see extraction statuses below. Storage paths are not exposed in DTOs.
 
 Knowledge import uses the existing knowledge input JSON, requiring `status: "DRAFT"`. The user-reviewed `content` may refine or select the preview text. The response includes `sourceType: "DOCUMENT"`, `sourceDocumentId`, and `sourceFileName`; manual entries have `sourceType: "MANUAL"` and null document fields. The source association is maintained by the backend and cannot be reassigned through knowledge edit requests.
 
 Verified locally on 28 November 2026: all 16 PostgreSQL integration tests pass (seven document, six knowledge, three RFP), along with the frontend TypeScript check and production build. Document tests cover upload validation and limits, text extraction/truncation, original-byte downloads, PDF and Office storage behavior, archive/restore, source-linked Draft imports, organization scoping, search, pagination, and file cleanup after transaction rollback. Browser checks cover a Markdown upload, preview, reviewed knowledge import, source navigation, document archive/restore, reload, and mobile layout. A clearly labeled sample document and its Draft knowledge entry remain in the local workspace for inspection.
+
+### PDF and DOCX extraction
+
+Uploads automatically attempt extraction. Existing documents can use **Extract text**, and processed documents can use **Re-extract text**. The API is `POST /api/documents/{id}/extract` and returns `{document, extractedText}`. It reads the stored original, updates only its extraction fields and modification time, and preserves the original bytes and existing knowledge entries. Archived documents return 409 until restored; unsupported XLSX extraction returns 422. Existing rows with no extraction status remain compatible: text-bearing records report `TEXT_READY`; others report `STORED` until explicitly processed.
+
+| `textStatus` | Meaning |
+|---|---|
+| `TEXT_READY` | Extracted text is available for review/import; check `textTruncated` |
+| `STORED` | Not yet extracted, or extraction not supported (XLSX) |
+| `NO_TEXT` | No readable text found; may be an image-only/scanned document |
+| `ENCRYPTED` | Password-protected/encrypted document; upload an unprotected copy |
+| `FAILED` | Malformed/damaged file or a parser/ZIP safety check failed |
+| `LIMIT_EXCEEDED` | More than 200 PDF pages, or DOCX package exceeds 20 MiB expanded / 1,000 ZIP entries |
+
+`extractionMessage` explains non-ready states. Non-ready states have no importable text. Upload HTTP 201 confirms that the original is stored, not that extraction succeeded. The UI reports both results. No passwords are collected and no OCR is attempted. A blank/image-only file gets `NO_TEXT`; mixed text/image PDFs may extract only their text layer. Reading order, images, and formatting are not reproduced, so review against the original before reuse.
+
+PDF extraction uses [Apache PDFBox 3.0.8](https://pdfbox.apache.org/3.0/getting-started.html), with a bounded text writer that stops once preview truncation is known. DOCX uses [Apache POI 6.0.0](https://poi.apache.org/download.html) and `XWPFWordExtractor` for paragraphs, tables, and headers, after checking the expanded ZIP budget. POI's default [ZIP/XML protections](https://poi.apache.org/components/configuration.html) remain enabled. Encrypted OOXML's [OLE package format](https://poi.apache.org/encryption.html) is identified without password recovery. These are the first specialized parser dependencies; no Tika, OCR engine, external service, queue, or Node backend is added. Extraction is synchronous for this local version; these size/page/preview limits are not a hard CPU or memory sandbox.
+
+Extraction verification on 28 November 2026: all 26 backend tests pass (18 PostgreSQL integration tests and eight extractor tests), and the frontend TypeScript check/production build passes. Tests use generated real PDFs and DOCX packages, checking multi-page text, paragraphs/tables/headers, encrypted files, no-text files, malformed containers, preview truncation, page/expanded-package limits, legacy record extraction, archive and organization scoping, and source-linked Draft imports. Browser checks verified PDF and DOCX upload/preview, PDF re-extraction, a PDF-to-knowledge Draft import with source navigation, reload persistence, and responsive layout. The generated samples remain labeled as local verification files, not company knowledge.
 
 ## Knowledge Library
 
@@ -56,7 +76,7 @@ Open [Knowledge Library](http://127.0.0.1:5173/knowledge) after starting the app
 - Add an optional source reference and review date. References are author-supplied text, not verified citations. Imported entries additionally link to their source document. A due review date displays a reminder without changing the entry status.
 - Archive entries without deleting their content. Select Archived in the status filter, open the entry, and edit its status to restore it.
 
-The library starts empty. Clearly labeled local test entries may be present after browser verification; they make no company-specific claims. No demo records are seeded by the application. Entries can be manually written or imported from reviewed TXT/Markdown previews. Automatic conflict detection, Gemini generation, and semantic retrieval will follow separately.
+The library starts empty. Clearly labeled local test entries may be present after browser verification; they make no company-specific claims. No demo records are seeded by the application. Entries can be manually written or imported from reviewed PDF/DOCX/TXT/Markdown previews. Automatic conflict detection, Gemini generation, and semantic retrieval will follow separately.
 
 ### Knowledge API
 

@@ -26,6 +26,9 @@ public class Document extends BaseEntity {
     @Column(nullable = false) boolean archived;
     @Column(length = 50000) String extractedText;
     @Column(nullable = false) boolean textTruncated;
+    // Nullable for documents uploaded before extraction statuses were introduced.
+    @Column(length = 30) String extractionStatus;
+    @Column(length = 500) String extractionMessage;
 
     @ElementCollection
     @CollectionTable(name = "document_tags", joinColumns = @JoinColumn(name = "document_id"),

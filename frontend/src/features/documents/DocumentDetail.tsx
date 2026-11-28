@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Modal } from '../../components/Shared';
 import { errorMessage } from '../../lib/api';
 import { EntryForm } from '../knowledge/EntryForm';
-import { documents, fileSize } from './api';
+import { documents, extractionLabel, fileSize } from './api';
 import { DocumentForm } from './DocumentForm';
 
 export function DocumentDetail() {
@@ -15,6 +15,10 @@ export function DocumentDetail() {
   const [importing, setImporting] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const detail = useQuery({ queryKey: ['document', id], queryFn: () => documents.get(id) });
+  const extraction = useMutation({ mutationFn: () => documents.extract(id), onSuccess: data => {
+    client.setQueryData(['document', id], data);
+    client.invalidateQueries({ queryKey: ['documents'] });
+  } });
   const lifecycle = useMutation({ mutationFn: async (archive: boolean) => {
     if (archive) await documents.archive(id); else await documents.restore(id);
   }, onSuccess: async () => {
@@ -30,9 +34,12 @@ export function DocumentDetail() {
     {d.archived && <div className="knowledge-notice">This document is archived. Existing knowledge links and the original file are preserved.</div>}
     {lifecycle.isError && !confirmArchive && <p className="error" role="alert">{errorMessage(lifecycle.error)}</p>}
     <div className="knowledge-detail-grid"><section className="panel knowledge-content">
-      <div className="panel-heading"><h2>Text preview</h2><span className="badge">{d.textStatus === 'TEXT_READY' ? 'Available' : 'Stored only'}</span></div>
+      <div className="panel-heading"><h2>Text preview</h2><span className="badge">{d.format === 'XLSX' ? 'Stored only' : extractionLabel(d.textStatus)}</span></div>
+      {extractedText !== null && (d.format === 'PDF' || d.format === 'DOCX') && <p className="form-help document-notice">This preview contains extracted text. Images and original layout are not reproduced; check the original document before reusing the content.</p>}
+      {d.extractionMessage && <p role="status" className="knowledge-notice document-notice">{d.extractionMessage}</p>}
       {d.textTruncated && <p className="knowledge-notice document-notice">The preview is limited to the first 50,000 characters. Download the original for the full document. Knowledge import begins with this preview; review its scope before saving.</p>}
-      {extractedText !== null ? <div className="knowledge-text document-preview">{extractedText}</div> : <div className="empty"><h3>Original file stored</h3><p>Text extraction for {d.format} is not available yet. Download the original to view it. TXT and Markdown files support preview and knowledge import.</p></div>}
+      {extractedText !== null ? <div className="knowledge-text document-preview">{extractedText}</div> : <div className="empty"><h3>Original file stored</h3><p>{d.format === 'XLSX' ? 'XLSX text extraction is not available yet. Download the original to view it.' : 'No text preview is available. Extract text from this file or download the original to inspect it. Image-only content cannot be read without OCR.'}</p></div>}
+      {!d.archived && d.format !== 'XLSX' && <div className="document-import"><p>Extract text from the stored original. Existing knowledge entries will stay unchanged.</p><button className="secondary" disabled={extraction.isPending} onClick={() => extraction.mutate()}>{extraction.isPending ? 'Extracting…' : extractedText === null ? 'Extract text' : 'Re-extract text'}</button>{extraction.isError && <p role="alert" className="error">{errorMessage(extraction.error)}</p>}</div>}
       {extractedText !== null && !d.archived && <div className="document-import"><p>Review and edit this text before adding it as Draft knowledge.</p><button onClick={() => setImporting(true)}>Add to knowledge library</button></div>}
     </section>
     <aside className="panel knowledge-metadata" aria-label="Document information"><h2>Document information</h2><dl><dt>Status</dt><dd>{d.archived ? 'Archived' : 'Active'}</dd><dt>Category</dt><dd>{d.category}</dd><dt>Description</dt><dd>{d.description || 'No description added'}</dd><dt>Uploaded</dt><dd>{new Date(d.createdAt).toLocaleString()}</dd><dt>Updated</dt><dd>{new Date(d.updatedAt).toLocaleString()}</dd></dl><div className="tags">{d.tags.map(tag => <span className="tag" key={tag}>{tag}</span>)}</div></aside></div>

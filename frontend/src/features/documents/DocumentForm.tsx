@@ -38,7 +38,7 @@ export function DocumentForm({ document, onClose, onSaved }: {
         const selected = event.target.files?.[0] || null; setFile(selected);
         if (selected && !form.title) setForm({ ...form, title: selected.name.replace(/\.[^.]+$/, '').slice(0, 200) });
       }} /><span className="form-help">TXT, Markdown, PDF, DOCX, or XLSX · up to 10 MiB{file ? ` · ${fileSize(file.size)}` : ''}</span></label>}
-      {!document && <p className="form-help">Text preview and knowledge import are available for UTF-8 TXT and Markdown. PDF and Office files can be stored and downloaded.</p>}
+      {!document && <p className="form-help">Text preview and knowledge import support searchable PDF, DOCX, UTF-8 TXT, and Markdown. Scanned images need OCR, which is not available yet. XLSX files are stored for download.</p>}
       <label>Title<input required maxLength={200} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></label>
       <label>Category<input required maxLength={100} value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} /></label>
       <label>Description <span className="optional">(optional)</span><textarea rows={3} maxLength={2000} value={form.description || ''} onChange={e => setForm({ ...form, description: e.target.value })} /></label>

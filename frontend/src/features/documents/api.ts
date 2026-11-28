@@ -8,7 +8,8 @@ export interface StoredDocument extends DocumentMetadata {
   format: string;
   sizeBytes: number;
   archived: boolean;
-  textStatus: 'TEXT_READY' | 'STORED';
+  textStatus: 'TEXT_READY' | 'STORED' | 'NO_TEXT' | 'ENCRYPTED' | 'FAILED' | 'LIMIT_EXCEEDED';
+  extractionMessage: string | null;
   textTruncated: boolean;
   createdAt: string;
   updatedAt: string;
@@ -30,4 +31,10 @@ export const documents = {
   update: async (id: string, metadata: DocumentMetadata) => (await api.put<StoredDocument>(`/documents/${id}`, metadata)).data,
   archive: async (id: string) => { await api.delete(`/documents/${id}`); },
   restore: async (id: string) => (await api.post<StoredDocument>(`/documents/${id}/restore`)).data,
+  extract: async (id: string) => (await api.post<DocumentDetail>(`/documents/${id}/extract`, undefined, { timeout: 60000 })).data,
 };
+
+export const extractionLabel = (status: StoredDocument['textStatus']) => ({
+  TEXT_READY: 'Available', STORED: 'Not extracted', NO_TEXT: 'No readable text',
+  ENCRYPTED: 'Protected', FAILED: 'Extraction failed', LIMIT_EXCEEDED: 'Limit exceeded',
+})[status];
