@@ -13,7 +13,7 @@ export function Pagination({ page, totalPages, onChange }: { page: number; total
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog ref={ref} onCancel={onClose} aria-label={title}>
+  return <dialog ref={ref} onCancel={event => { event.preventDefault(); onClose(); }} aria-label={title}>
     <div className="dialog-header"><h2>{title}</h2><button className="icon-button" aria-label="Close dialog" onClick={onClose}>×</button></div>
     {children}
   </dialog>;

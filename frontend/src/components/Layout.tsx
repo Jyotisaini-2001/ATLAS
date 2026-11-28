@@ -1,8 +1,11 @@
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 
 export function Layout() {
+  const location = useLocation();
+  const section = location.pathname.startsWith('/documents') ? 'Documents'
+    : location.pathname.startsWith('/knowledge') ? 'Knowledge Library' : 'RFP Projects';
   const health = useQuery({ queryKey: ['health'], queryFn: async () => (await api.get('/health')).data,
     refetchInterval: 30000, retry: false });
   return <div className="app-shell">
@@ -12,12 +15,14 @@ export function Layout() {
       <div className="nav-label">WORKSPACE</div>
       <nav aria-label="Main navigation">
         <NavLink to="/rfps"><span aria-hidden="true">▤</span> RFP Projects <span className="nav-active-dot" /></NavLink>
+        <NavLink to="/knowledge"><span aria-hidden="true">▥</span> Knowledge Library <span className="nav-active-dot" /></NavLink>
+        <NavLink to="/documents"><span aria-hidden="true">▧</span> Documents <span className="nav-active-dot" /></NavLink>
       </nav>
-      <div className="coming"><p>COMING NEXT</p><span>Knowledge Library</span><span>Documents</span><span>Review Queue</span><small>Available in upcoming phases</small></div>
+      <div className="coming"><p>COMING NEXT</p><span>Review Queue</span><small>Available in upcoming phases</small></div>
       <div className="sidebar-bottom"><span className="avatar">LD</span><div>Local workspace<small>Development environment</small></div></div>
     </aside>
     <div className="main-shell">
-      <header className="topbar"><span>Workspace <span className="breadcrumb-slash">/</span> <strong>RFP Projects</strong></span>
+      <header className="topbar"><span>Workspace <span className="breadcrumb-slash">/</span> <strong>{section}</strong></span>
         <span className={`connection ${health.isSuccess ? 'connected' : ''}`} role="status"><i />
           {health.isPending ? 'Connecting…' : health.isSuccess ? 'Database connected' : 'Backend unavailable'}</span>
       </header>

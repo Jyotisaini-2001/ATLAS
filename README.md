@@ -11,7 +11,83 @@ Enterprise RFP & Knowledge Intelligence Platform. Java 21 / Spring Boot 3 / Post
 - Question CRUD with section and display order.
 - React project list and questionnaire workspace, including empty/loading/error states.
 
-Documents, knowledge, AI responses, authentication, reviewer approval, and dashboard analytics are future phases. Project status is currently an editable tracking field; it does not represent an enforced human approval workflow. No AI or fabricated response data is included.
+The Knowledge Library and document uploads are implemented as Phase 2 features (see below). AI responses, authentication, reviewer approval, and dashboard analytics are future work. Project and knowledge statuses are editable tracking fields; they do not represent an enforced human approval workflow. No AI or fabricated response data is included.
+
+## Document uploads
+
+Open [Documents](http://127.0.0.1:5173/documents). Upload a nonempty PDF, DOCX, XLSX, UTF-8 TXT, or Markdown (`.md`) file up to **10 MiB**, with a title, category, optional description, and tags. Search, format filtering, archive filtering, sorting, and pagination are available. Edit metadata, download the original, archive, and restore documents from their detail page.
+
+TXT/Markdown files have text extraction and a plain-text preview. The preview is limited to 50,000 characters, with an explicit notice when truncated; the original download stays complete. Invalid UTF-8 and binary/blank text are rejected. PDF and Office files are stored and downloadable with **Stored only** status. PDF headers and Office ZIP signatures are checked, but these formats are not parsed yet. File replacement/version history and specialized parsing remain later work. No document-processing libraries have been added.
+
+For TXT/Markdown, choose **Add to knowledge library** to review and edit the extracted text before saving. The knowledge entry starts as Draft and retains its source document ID and file name. Archiving a document preserves the file and knowledge links; restore it before importing additional knowledge. Imports are snapshots: later metadata edits do not overwrite existing knowledge, and multiple reviewed entries can come from one document.
+
+Files are stored on the local filesystem under generated UUID names; original names are metadata only. Metadata and extracted text are stored in PostgreSQL. A failed/rolled-back database transaction cleans up the new file. Downloads use attachment disposition and `application/octet-stream` rather than serving uploaded content inline. Document and download APIs use the same local organization scope as the rest of ATLAS.
+
+Configure the storage location using `DOCUMENT_STORAGE_PATH`. The default is `./.local/documents` relative to the backend process working directory (`backend/.local/documents` with the supplied launcher). This directory is ignored by Git. Preserve both PostgreSQL data and the storage directory when backing up or moving a workspace. Tests use an isolated temporary storage directory and `atlas_test`.
+
+### Document API
+
+| Method | Endpoint | Result |
+|---|---|---|
+| POST | `/api/documents` | Multipart upload (201 + resource Location) |
+| GET | `/api/documents` | Paginated active/archived metadata |
+| GET | `/api/documents/{id}` | `{document, extractedText}` |
+| PUT | `/api/documents/{id}` | Update metadata |
+| GET | `/api/documents/{id}/download` | Original bytes as an attachment |
+| DELETE | `/api/documents/{id}` | Archive without removing files/source links (204) |
+| POST | `/api/documents/{id}/restore` | Restore an archived document |
+| POST | `/api/documents/{id}/knowledge` | Create reviewed Draft knowledge linked to the document |
+
+Upload parts: `file` (binary) and `metadata` (`application/json`) containing `title`, `category`, `description`, and `tags`. The metadata PUT uses the same JSON object. Limits: title/file name 200 characters, category 100, description 2,000, and up to 20 tags of 50 characters. File names containing path separators/control characters are rejected; client MIME types are not trusted. Empty files return 400, oversized files 413, unsupported extensions 415, and invalid text/signatures 422. Missing upload parts return 400.
+
+List parameters: `search` (title, file name, description, tags), `category` (case-insensitive exact), `format`, `archived` (false by default), `page`, `size` (1–100), and `sort` (`createdAt`, `updatedAt`, `title`, or `sizeBytes`). Title sorts ascending; others descending. The pagination response matches the RFP and knowledge APIs. The detail response's `document.textStatus` is `TEXT_READY` or `STORED`, independent of its `archived` flag. Storage paths are not exposed in DTOs.
+
+Knowledge import uses the existing knowledge input JSON, requiring `status: "DRAFT"`. The user-reviewed `content` may refine or select the preview text. The response includes `sourceType: "DOCUMENT"`, `sourceDocumentId`, and `sourceFileName`; manual entries have `sourceType: "MANUAL"` and null document fields. The source association is maintained by the backend and cannot be reassigned through knowledge edit requests.
+
+Verified locally on 28 November 2026: all 16 PostgreSQL integration tests pass (seven document, six knowledge, three RFP), along with the frontend TypeScript check and production build. Document tests cover upload validation and limits, text extraction/truncation, original-byte downloads, PDF and Office storage behavior, archive/restore, source-linked Draft imports, organization scoping, search, pagination, and file cleanup after transaction rollback. Browser checks cover a Markdown upload, preview, reviewed knowledge import, source navigation, document archive/restore, reload, and mobile layout. A clearly labeled sample document and its Draft knowledge entry remain in the local workspace for inspection.
+
+## Knowledge Library
+
+Open [Knowledge Library](http://127.0.0.1:5173/knowledge) after starting the app.
+
+- Create, view, and edit reusable knowledge entries, with a title, plain-text content, category, and tags.
+- Mark entries Draft, Approved, Outdated, or Archived. These labels are managed manually; authenticated reviewer assignment and approval audit history are not implemented yet.
+- Search titles, content, categories, and tags. Filter by category, tag, or status; sort by update time, creation time, title, or review date. Lists are paginated.
+- Add an optional source reference and review date. References are author-supplied text, not verified citations. Imported entries additionally link to their source document. A due review date displays a reminder without changing the entry status.
+- Archive entries without deleting their content. Select Archived in the status filter, open the entry, and edit its status to restore it.
+
+The library starts empty. Clearly labeled local test entries may be present after browser verification; they make no company-specific claims. No demo records are seeded by the application. Entries can be manually written or imported from reviewed TXT/Markdown previews. Automatic conflict detection, Gemini generation, and semantic retrieval will follow separately.
+
+### Knowledge API
+
+| Method | Endpoint | Result |
+|---|---|---|
+| POST | `/api/knowledge` | Create an entry (201 + resource Location) |
+| GET | `/api/knowledge` | Paginated entries; archived entries excluded by default |
+| GET | `/api/knowledge/categories` | Categories for the current workspace, including archived entries |
+| GET | `/api/knowledge/{id}` | Full entry, including archived entries |
+| PUT | `/api/knowledge/{id}` | Replace editable fields, including status |
+| DELETE | `/api/knowledge/{id}` | Archive (204), preserving the record and tags |
+
+```json
+{
+  "title": "Knowledge review guidance",
+  "content": "Check the source and scope before reusing a response.",
+  "category": "Internal guidance",
+  "status": "DRAFT",
+  "tags": ["review", "responses"],
+  "sourceReference": "Internal guidance, section 2",
+  "reviewDate": "2027-02-01"
+}
+```
+
+Title (200 characters), content (50,000), category (100), status, and the tags array are required. An empty tags array is valid. Tags are trimmed, lowercased, and deduplicated, with a maximum of 20 input tags of 50 characters each. Source reference (500 characters) and review date are optional. Content is rendered as text, so HTML is not executed. Responses include source information, UUID, and creation/update timestamps. Tag-only edits also update modification time.
+
+Query parameters: `search` (up to 200 characters, literal case-insensitive substring), `status`, `category` (case-insensitive exact match), `tag` (exact normalized tag), `page` (zero-based), `size` (1–100), and `sort` (`updatedAt`, `createdAt`, `title`, or `reviewDate`). Timestamp sorts are newest first; title and review date are ascending. Missing review dates sort last. Set `status=ARCHIVED` to include archived records instead of active records. The response uses the same `{content, page, size, totalElements, totalPages}` contract as RFP APIs.
+
+Knowledge data is scoped to the configured local organization, with foreign keys and indexes for organization/status, organization/category, and tag ownership. This does not replace authentication. Hibernate update creates the two new tables (`knowledge_entries`, `knowledge_tags`) on startup; existing RFP records are retained. A shared `common/PageView` now supplies the unchanged pagination contract for both modules. Knowledge integration tests use `atlas_test` and cover lifecycle/archive/restore, normalization, search and combined filters, pagination, workspace scoping, validation, and modification timestamps.
+
+Verified on 28 November 2026: all nine PostgreSQL integration tests pass (six knowledge and three RFP), and the frontend TypeScript check/production build passes. Browser checks covered create/edit, outdated status, archive/restore, archived filtering, search empty states, reload persistence, and desktop/mobile layouts.
 
 ## Prerequisites
 

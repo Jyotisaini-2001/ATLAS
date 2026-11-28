@@ -1,0 +1,158 @@
+package com.atlas.document;
+
+import com.atlas.common.PageView;
+import com.atlas.config.DevelopmentOrganization;
+import com.atlas.knowledge.*;
+import static com.atlas.document.DocumentDtos.*;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.*;
+import java.util.*;
+import org.springframework.core.io.Resource;
+import org.springframework.data.domain.*;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.*;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+@Transactional(readOnly = true)
+public class DocumentService {
+    private static final long MAX_SIZE = 10 * 1024 * 1024;
+    private final DocumentRepository documents;
+    private final DocumentStorage storage;
+    private final DevelopmentOrganization organization;
+    private final KnowledgeService knowledge;
+
+    public DocumentService(DocumentRepository documents, DocumentStorage storage,
+            DevelopmentOrganization organization, KnowledgeService knowledge) {
+        this.documents = documents; this.storage = storage;
+        this.organization = organization; this.knowledge = knowledge;
+    }
+
+    private Document document(UUID id) {
+        return documents.findByIdAndOrganization_Id(id, organization.current().getId())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found."));
+    }
+
+    public PageView<DocumentView> list(String search, String category, String format, boolean archived,
+            int page, int size, String sort) {
+        if (!Set.of("createdAt", "updatedAt", "title", "sizeBytes").contains(sort)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported sort field.");
+        }
+        UUID organizationId = organization.current().getId();
+        Specification<Document> spec = (root, query, cb) -> cb.and(
+            cb.equal(root.get("organization").get("id"), organizationId), cb.equal(root.get("archived"), archived));
+        if (category != null && !category.isBlank()) {
+            spec = spec.and((root, query, cb) -> cb.equal(cb.lower(root.get("category")), category.trim().toLowerCase(Locale.ROOT)));
+        }
+        if (format != null && !format.isBlank()) {
+            spec = spec.and((root, query, cb) -> cb.equal(root.get("format"), format.toUpperCase(Locale.ROOT)));
+        }
+        if (search != null && !search.isBlank()) {
+            String term = "%" + search.trim().toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            spec = spec.and((root, query, cb) -> {
+                query.distinct(true);
+                return cb.or(cb.like(cb.lower(root.get("title")), term, '\\'),
+                    cb.like(cb.lower(root.get("fileName")), term, '\\'),
+                    cb.like(cb.lower(root.get("description")), term, '\\'),
+                    cb.like(root.join("tags", jakarta.persistence.criteria.JoinType.LEFT), term, '\\'));
+            });
+        }
+        var ordering = Sort.by(sort.equals("title") ? Sort.Direction.ASC : Sort.Direction.DESC, sort).and(Sort.by("id"));
+        return PageView.from(documents.findAll(spec, PageRequest.of(page, size, ordering)).map(DocumentView::from));
+    }
+
+    public DocumentDetail get(UUID id) {
+        var document = document(id);
+        return new DocumentDetail(DocumentView.from(document), document.extractedText);
+    }
+
+    @Transactional
+    public DocumentView upload(MultipartFile file, Metadata metadata) {
+        String name = file.getOriginalFilename();
+        if (name == null || name.isBlank() || name.lastIndexOf('.') <= 0 || name.length() > 200 || name.contains("/") || name.contains("\\")
+                || name.chars().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use a file name of up to 200 characters without path separators.");
+        }
+        if (file.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The file is empty.");
+        if (file.getSize() > MAX_SIZE) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Files must be 10 MiB or smaller.");
+        String extension = name.substring(name.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT);
+        if (!Set.of("TXT", "MD", "PDF", "DOCX", "XLSX").contains(extension)) {
+            throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Upload a TXT, MD, PDF, DOCX, or XLSX file.");
+        }
+        try {
+            byte[] bytes = file.getBytes();
+            String text = null;
+            if (extension.equals("TXT") || extension.equals("MD")) {
+                try {
+                    text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
+                } catch (CharacterCodingException exception) {
+                    throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Text files must use UTF-8 encoding.");
+                }
+                if (text.startsWith("\uFEFF")) text = text.substring(1);
+                if (text.indexOf('\0') >= 0 || text.isBlank()) {
+                    throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Upload a nonblank text file without binary content.");
+                }
+            } else if (extension.equals("PDF")) {
+                if (bytes.length < 5 || !new String(bytes, 0, 5, StandardCharsets.US_ASCII).equals("%PDF-")) {
+                    throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "The file does not have a PDF header.");
+                }
+            } else if (bytes.length < 4 || bytes[0] != 'P' || bytes[1] != 'K' || bytes[2] != 3 || bytes[3] != 4) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Office files must use the DOCX or XLSX ZIP container format.");
+            }
+            var document = new Document();
+            document.organization = organization.current();
+            document.fileName = name; document.format = extension; document.sizeBytes = bytes.length;
+            document.textTruncated = text != null && text.length() > 50000;
+            if (text != null) {
+                int end = Math.min(50000, text.length());
+                if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+                document.extractedText = text.substring(0, end);
+            }
+            apply(document, metadata);
+            document.storageKey = storage.write(bytes);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCompletion(int status) {
+                    if (status != STATUS_COMMITTED) storage.removeUncommitted(document.storageKey);
+                }
+            });
+            return DocumentView.from(documents.saveAndFlush(document));
+        } catch (IOException exception) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "The document could not be stored.");
+        }
+    }
+
+    private void apply(Document document, Metadata metadata) {
+        document.title = metadata.title().trim(); document.category = metadata.category().trim();
+        document.description = metadata.description() == null ? null : metadata.description().trim();
+        document.tags.clear();
+        metadata.tags().stream().map(String::trim).map(tag -> tag.toLowerCase(Locale.ROOT)).distinct().forEach(document.tags::add);
+    }
+
+    @Transactional public DocumentView update(UUID id, Metadata metadata) {
+        var document = document(id); apply(document, metadata); document.markEdited();
+        return DocumentView.from(documents.saveAndFlush(document));
+    }
+    @Transactional public void archive(UUID id) { document(id).archived = true; }
+    @Transactional public DocumentView restore(UUID id) {
+        var document = document(id); document.archived = false;
+        return DocumentView.from(documents.saveAndFlush(document));
+    }
+    public record Download(Resource resource, String name, long size) {}
+    public Download download(UUID id) {
+        var document = document(id);
+        return new Download(storage.read(document.storageKey), document.fileName, document.sizeBytes);
+    }
+    @Transactional public KnowledgeDtos.EntryView importKnowledge(UUID id, KnowledgeDtos.EntryInput input) {
+        var document = document(id);
+        if (document.archived) throw new ResponseStatusException(HttpStatus.CONFLICT, "Restore the document before importing knowledge.");
+        if (document.extractedText == null) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Text extraction is currently available for TXT and Markdown only.");
+        return knowledge.createFromDocument(document, input);
+    }
+}

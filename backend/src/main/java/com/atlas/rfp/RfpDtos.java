@@ -3,7 +3,6 @@ package com.atlas.rfp;
 import jakarta.validation.constraints.*;
 import java.time.*;
 import java.util.*;
-import org.springframework.data.domain.Page;
 
 public final class RfpDtos {
     private RfpDtos() {}
@@ -29,12 +28,6 @@ public final class RfpDtos {
         static QuestionView from(RfpQuestion q) {
             return new QuestionView(q.getId(), q.project.getId(), q.section,
                 q.questionText, q.displayOrder, q.getCreatedAt(), q.getUpdatedAt());
-        }
-    }
-    public record PageView<T>(List<T> content, int page, int size, long totalElements, int totalPages) {
-        static <T> PageView<T> from(Page<T> page) {
-            return new PageView<>(page.getContent(), page.getNumber(), page.getSize(),
-                page.getTotalElements(), page.getTotalPages());
         }
     }
 }

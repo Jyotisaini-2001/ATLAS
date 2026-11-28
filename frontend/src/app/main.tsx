@@ -5,6 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Layout } from '../components/Layout';
 import { ProjectList } from '../features/rfps/ProjectList';
 import { ProjectDetail } from '../features/rfps/ProjectDetail';
+import { KnowledgeLibrary } from '../features/knowledge/KnowledgeLibrary';
+import { KnowledgeDetail } from '../features/knowledge/KnowledgeDetail';
+import { Documents } from '../features/documents/Documents';
+import { DocumentDetail } from '../features/documents/DocumentDetail';
 import '../styles/index.css';
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10000 } } });
@@ -14,6 +18,10 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <Route index element={<Navigate to="/rfps" replace />} />
       <Route path="rfps" element={<ProjectList />} />
       <Route path="rfps/:id" element={<ProjectDetail />} />
+      <Route path="knowledge" element={<KnowledgeLibrary />} />
+      <Route path="knowledge/:id" element={<KnowledgeDetail />} />
+      <Route path="documents" element={<Documents />} />
+      <Route path="documents/:id" element={<DocumentDetail />} />
       <Route path="*" element={<div className="empty"><h1>Page not found</h1><a href="/rfps">Back to projects</a></div>} />
     </Route>
   </Routes></BrowserRouter></QueryClientProvider></React.StrictMode>,
