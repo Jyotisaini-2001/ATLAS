@@ -54,6 +54,22 @@ public class DashboardRepository {
                 row.getLong("archived_knowledge"), row.getLong("review_due")));
     }
 
+    public record ResponseCounts(long pending, long completed, long awaitingReview) {}
+    public ResponseCounts responseCounts(UUID organizationId) {
+        return jdbc.queryForObject("""
+            select
+                count(*) filter (where r.status in ('DRAFT', 'CHANGES_REQUESTED', 'READY')) as pending,
+                count(*) filter (where r.status = 'APPROVED') as completed,
+                count(*) filter (where r.status = 'IN_REVIEW') as awaiting_review
+            from question_responses r
+            join rfp_questions q on q.id = r.question_id
+            join rfp_projects p on p.id = q.project_id
+            where p.organization_id = :org
+            """, Map.of("org", organizationId),
+            (row, index) -> new ResponseCounts(row.getLong("pending"), row.getLong("completed"),
+                row.getLong("awaiting_review")));
+    }
+
     public List<Deadline> deadlines(UUID organizationId, LocalDate windowEnd) {
         return jdbc.query("""
             select id, title, customer_name, status, deadline from rfp_projects

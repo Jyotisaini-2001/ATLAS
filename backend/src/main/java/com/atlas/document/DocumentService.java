@@ -1,7 +1,7 @@
 package com.atlas.document;
 
+import com.atlas.auth.OrganizationContext;
 import com.atlas.common.PageView;
-import com.atlas.config.DevelopmentOrganization;
 import com.atlas.knowledge.*;
 import static com.atlas.document.DocumentDtos.*;
 import java.io.IOException;
@@ -23,18 +23,18 @@ public class DocumentService {
     private static final long MAX_SIZE = 10 * 1024 * 1024;
     private final DocumentRepository documents;
     private final DocumentStorage storage;
-    private final DevelopmentOrganization organization;
+    private final OrganizationContext organization;
     private final KnowledgeService knowledge;
     private final DocumentTextExtractor extractor;
 
     public DocumentService(DocumentRepository documents, DocumentStorage storage,
-            DevelopmentOrganization organization, KnowledgeService knowledge, DocumentTextExtractor extractor) {
+            OrganizationContext organization, KnowledgeService knowledge, DocumentTextExtractor extractor) {
         this.documents = documents; this.storage = storage;
         this.organization = organization; this.knowledge = knowledge; this.extractor = extractor;
     }
 
     private Document document(UUID id) {
-        return documents.findByIdAndOrganization_Id(id, organization.current().getId())
+        return documents.findByIdAndOrganization_Id(id, organization.organizationId())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found."));
     }
 
@@ -43,7 +43,7 @@ public class DocumentService {
         if (!Set.of("createdAt", "updatedAt", "title", "sizeBytes").contains(sort)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported sort field.");
         }
-        UUID organizationId = organization.current().getId();
+        UUID organizationId = organization.organizationId();
         Specification<Document> spec = (root, query, cb) -> cb.and(
             cb.equal(root.get("organization").get("id"), organizationId), cb.equal(root.get("archived"), archived));
         if (category != null && !category.isBlank()) {
@@ -98,7 +98,7 @@ public class DocumentService {
                 }
             }
             var document = new Document();
-            document.organization = organization.current();
+            document.organization = organization.organization();
             document.fileName = name; document.format = extension; document.sizeBytes = bytes.length;
             applyExtraction(document, extractor.extract(extension, bytes));
             apply(document, metadata);

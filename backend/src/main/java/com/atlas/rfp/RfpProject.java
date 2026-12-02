@@ -20,4 +20,6 @@ public class RfpProject extends BaseEntity {
     LocalDate deadline;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 30)
     ProjectStatus status;
+
+    public String getTitle() { return title; }
 }

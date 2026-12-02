@@ -53,15 +53,25 @@ export function EntryForm({ entry, importSource, onClose, onSaved }: {
         onChange={e => setForm({ ...form, content: e.target.value })}
         placeholder="Write the information your team can reuse. Include relevant limitations and scope." /></label>
       <div className="form-row">
-        <label>Category<input required maxLength={100} list="knowledge-category-options" value={form.category}
-          onChange={e => setForm({ ...form, category: e.target.value })} />
-          <datalist id="knowledge-category-options">{categories.data?.map(category => <option key={category} value={category} />)}</datalist>
+        <label>Category
+          <input required maxLength={100} value={form.category}
+            onChange={e => setForm({ ...form, category: e.target.value })}
+            placeholder="e.g. Security" />
+          {!!categories.data?.length && <select className="category-picker" aria-label="Use an existing category"
+            defaultValue="" onChange={e => {
+              if (e.target.value) setForm({ ...form, category: e.target.value });
+              e.target.value = '';
+            }}>
+            <option value="">Use existing category…</option>
+            {categories.data.map(category => <option key={category} value={category}>{category}</option>)}
+          </select>}
         </label>
         <label>Status<select value={form.status} disabled={!!importSource}
           onChange={e => setForm({ ...form, status: e.target.value as EntryInput['status'] })}>
           {knowledgeStatuses.map(status => <option key={status} value={status}>{statusLabel(status)}</option>)}
         </select></label>
       </div>
+      <p className="form-help">Category is free text. Use the picker below the field only when you want to reuse an existing name.</p>
       <label>Tags <span className="optional">(optional, separated by commas)</span>
         <input value={tagText} maxLength={1100} onChange={e => setTagText(e.target.value)} placeholder="security, identity, sso" />
       </label>

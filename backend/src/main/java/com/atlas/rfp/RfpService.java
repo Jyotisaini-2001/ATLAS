@@ -1,7 +1,9 @@
 package com.atlas.rfp;
 
-import com.atlas.config.DevelopmentOrganization;
+import com.atlas.auth.OrganizationContext;
 import com.atlas.common.PageView;
+import com.atlas.response.QuestionResponseRepository;
+import com.atlas.response.ReviewEventRepository;
 import static com.atlas.rfp.RfpDtos.*;
 import java.util.*;
 import org.springframework.data.domain.*;
@@ -16,15 +18,21 @@ import org.springframework.web.server.ResponseStatusException;
 public class RfpService {
     private final ProjectRepository projects;
     private final QuestionRepository questions;
-    private final DevelopmentOrganization organization;
-    public RfpService(ProjectRepository projects, QuestionRepository questions, DevelopmentOrganization organization) {
-        this.projects = projects; this.questions = questions; this.organization = organization;
+    private final QuestionResponseRepository responses;
+    private final ReviewEventRepository reviewEvents;
+    private final OrganizationContext organization;
+    public RfpService(ProjectRepository projects, QuestionRepository questions,
+            QuestionResponseRepository responses, ReviewEventRepository reviewEvents,
+            OrganizationContext organization) {
+        this.projects = projects; this.questions = questions;
+        this.responses = responses; this.reviewEvents = reviewEvents;
+        this.organization = organization;
     }
     public PageView<ProjectView> list(String search, ProjectStatus status, int page, int size, String sort) {
         if (!Set.of("createdAt", "title", "deadline", "updatedAt").contains(sort)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported sort field.");
         }
-        UUID orgId = organization.current().getId();
+        UUID orgId = organization.organizationId();
         Specification<RfpProject> spec = (root, query, cb) -> cb.equal(root.get("organization").get("id"), orgId);
         if (status != null) spec = spec.and((root, query, cb) -> cb.equal(root.get("status"), status));
         if (search != null && !search.isBlank()) {
@@ -39,13 +47,13 @@ public class RfpService {
         return PageView.from(projects.findAll(spec, PageRequest.of(page, size, ordering)).map(ProjectView::from));
     }
     private RfpProject project(UUID id) {
-        return projects.findByIdAndOrganizationId(id, organization.current().getId())
+        return projects.findByIdAndOrganizationId(id, organization.organizationId())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found."));
     }
     public ProjectView get(UUID id) { return ProjectView.from(project(id)); }
     @Transactional
     public ProjectView create(ProjectInput input) {
-        var project = new RfpProject(); project.organization = organization.current();
+        var project = new RfpProject(); project.organization = organization.organization();
         apply(project, input);
         return ProjectView.from(projects.saveAndFlush(project));
     }
@@ -61,6 +69,12 @@ public class RfpService {
     @Transactional
     public void delete(UUID id) {
         var project = project(id);
+        for (var response : responses.findByProject(id, organization.organizationId())) {
+            reviewEvents.deleteAll(reviewEvents.findByResponseIdOrderByCreatedAtAscIdAsc(response.getId()));
+        }
+        reviewEvents.flush();
+        responses.deleteByQuestionProjectId(id);
+        responses.flush();
         questions.deleteByProjectId(id);
         questions.flush();
         projects.delete(project);
@@ -71,7 +85,7 @@ public class RfpService {
             Sort.by("displayOrder", "createdAt", "id"))).map(QuestionView::from));
     }
     private RfpQuestion question(UUID id) {
-        return questions.findByIdAndProjectOrganizationId(id, organization.current().getId())
+        return questions.findByIdAndProjectOrganizationId(id, organization.organizationId())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Question not found."));
     }
     @Transactional
@@ -89,5 +103,15 @@ public class RfpService {
         q.displayOrder = input.displayOrder();
     }
     @Transactional
-    public void deleteQuestion(UUID id) { questions.delete(question(id)); }
+    public void deleteQuestion(UUID id) {
+        var q = question(id);
+        responses.findByQuestionIdAndQuestionProjectOrganizationId(id, organization.organizationId())
+            .ifPresent(response -> {
+                reviewEvents.deleteAll(reviewEvents.findByResponseIdOrderByCreatedAtAscIdAsc(response.getId()));
+                reviewEvents.flush();
+            });
+        responses.deleteByQuestionId(id);
+        responses.flush();
+        questions.delete(q);
+    }
 }

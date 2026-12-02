@@ -40,4 +40,9 @@ public class KnowledgeEntry extends BaseEntity {
 
     // Collection-only changes do not trigger the entity's JPA update callback.
     void markEdited() { onUpdate(); }
+
+    public String getTitle() { return title; }
+    public String getContent() { return content; }
+    public String getCategory() { return category; }
+    public List<String> getTags() { return tags; }
 }

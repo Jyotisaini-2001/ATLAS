@@ -82,7 +82,11 @@ export function Dashboard() {
     </div>
 
     <section className="panel response-overview" aria-label="Response workflow metrics"><div><h2>Response tracking</h2><p>{data.responses.message}</p></div>
-      <dl><div><dt>Pending responses</dt><dd>Not available yet</dd></div><div><dt>Completed responses</dt><dd>Not available yet</dd></div><div><dt>Questions awaiting review</dt><dd>Not available yet</dd></div></dl>
+      <dl>
+        <div><dt>Pending responses</dt><dd>{data.responses.available ? data.responses.pendingResponses : 'Not available yet'}</dd></div>
+        <div><dt>Completed responses</dt><dd>{data.responses.available ? data.responses.completedResponses : 'Not available yet'}</dd></div>
+        <div><dt>Questions awaiting review</dt><dd>{data.responses.questionsAwaitingReview ?? 'Not available yet'}</dd></div>
+      </dl>
     </section>
     <div className="dashboard-quick-links"><span>Keep building your workspace</span><Link to="/rfps">Manage RFPs ↗</Link><Link to="/knowledge">Open knowledge library ↗</Link><Link to="/documents">Manage documents ↗</Link></div>
   </>;

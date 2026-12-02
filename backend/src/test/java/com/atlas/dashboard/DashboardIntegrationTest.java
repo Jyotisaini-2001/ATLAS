@@ -1,8 +1,11 @@
 package com.atlas.dashboard;
 
-import com.atlas.config.DevelopmentOrganization;
+import com.atlas.auth.UserAccountRepository;
+import com.atlas.organization.OrganizationRepository;
+import com.atlas.support.AuthSupport;
 import java.time.*;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -11,13 +14,17 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
     "spring.datasource.url=${TEST_DB_URL}", "spring.datasource.username=${TEST_DB_USERNAME}",
-    "spring.datasource.password=${TEST_DB_PASSWORD}", "atlas.organization-name=Dashboard integration workspace"
+    "spring.datasource.password=${TEST_DB_PASSWORD}",
+    "atlas.organization-name=Dashboard integration workspace",
+    "atlas.admin-email=" + AuthSupport.DASHBOARD_ADMIN_EMAIL,
+    "atlas.admin-password=" + AuthSupport.ADMIN_PASSWORD
 })
 @AutoConfigureMockMvc
 @Transactional
@@ -30,7 +37,15 @@ class DashboardIntegrationTest {
     }
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired DevelopmentOrganization organization;
+    @Autowired OrganizationRepository organizations;
+    @Autowired UserAccountRepository users;
+    RequestPostProcessor auth;
+    UUID orgId;
+
+    @BeforeEach void authenticate() {
+        auth = AuthSupport.asUser(users, AuthSupport.DASHBOARD_ADMIN_EMAIL);
+        orgId = organizations.findByName("Dashboard integration workspace").orElseThrow().getId();
+    }
 
     private UUID project(UUID org, String status, LocalDate deadline) {
         UUID id = UUID.randomUUID();
@@ -69,8 +84,8 @@ class DashboardIntegrationTest {
         return id;
     }
 
-    @Test void emptyWorkspaceReturnsZerosAndExplicitlyUnavailableResponseMetrics() throws Exception {
-        mvc.perform(get("/api/dashboard")).andExpect(status().isOk())
+    @Test void emptyWorkspaceReturnsZerosAndAvailableResponseMetrics() throws Exception {
+        mvc.perform(get("/api/dashboard").with(auth)).andExpect(status().isOk())
             .andExpect(jsonPath("$.asOfDate").value("2026-11-28"))
             .andExpect(jsonPath("$.timeZone").value("Asia/Kolkata"))
             .andExpect(jsonPath("$.deadlineWindowEnd").value("2026-12-05"))
@@ -82,14 +97,14 @@ class DashboardIntegrationTest {
             .andExpect(jsonPath("$.library.knowledgeEntries").value(0))
             .andExpect(jsonPath("$.deadlines").isEmpty())
             .andExpect(jsonPath("$.recentItems").isEmpty())
-            .andExpect(jsonPath("$.responses.available").value(false))
-            .andExpect(jsonPath("$.responses.pendingResponses").isEmpty())
-            .andExpect(jsonPath("$.responses.completedResponses").isEmpty())
-            .andExpect(jsonPath("$.responses.questionsAwaitingReview").isEmpty());
+            .andExpect(jsonPath("$.responses.available").value(true))
+            .andExpect(jsonPath("$.responses.pendingResponses").value(0))
+            .andExpect(jsonPath("$.responses.completedResponses").value(0))
+            .andExpect(jsonPath("$.responses.questionsAwaitingReview").value(0));
     }
 
     @Test void countsStatusesDeadlinesAndLibraryUseDefinedBoundaries() throws Exception {
-        UUID org = organization.current().getId();
+        UUID org = orgId;
         UUID overdue = project(org, "DRAFT", TODAY.minusDays(1));
         project(org, "IN_PROGRESS", TODAY);
         project(org, "UNDER_REVIEW", TODAY.plusDays(7));
@@ -101,7 +116,7 @@ class DashboardIntegrationTest {
         document(org, true, "Archived readable", NOW);
         knowledge(org, "DRAFT", TODAY); knowledge(org, "APPROVED", TODAY.minusDays(1));
         knowledge(org, "OUTDATED", TODAY.plusDays(1)); knowledge(org, "ARCHIVED", TODAY.minusDays(10));
-        mvc.perform(get("/api/dashboard")).andExpect(status().isOk())
+        mvc.perform(get("/api/dashboard").with(auth)).andExpect(status().isOk())
             .andExpect(jsonPath("$.projects.total").value(6))
             .andExpect(jsonPath("$.projects.active").value(5))
             .andExpect(jsonPath("$.projects.completed").value(1))
@@ -130,7 +145,7 @@ class DashboardIntegrationTest {
             foreign, "Foreign dashboard " + foreign, java.sql.Timestamp.from(NOW), java.sql.Timestamp.from(NOW));
         UUID project = project(foreign, "IN_PROGRESS", TODAY.minusDays(1)); question(project);
         document(foreign, false, "Private", NOW); knowledge(foreign, "APPROVED", TODAY);
-        mvc.perform(get("/api/dashboard")).andExpect(status().isOk())
+        mvc.perform(get("/api/dashboard").with(auth)).andExpect(status().isOk())
             .andExpect(jsonPath("$.projects.total").value(0)).andExpect(jsonPath("$.projects.questions").value(0))
             .andExpect(jsonPath("$.projects.overdue").value(0)).andExpect(jsonPath("$.library.documents").value(0))
             .andExpect(jsonPath("$.library.knowledgeEntries").value(0)).andExpect(jsonPath("$.library.knowledgeReviewDue").value(0))
@@ -138,7 +153,7 @@ class DashboardIntegrationTest {
     }
 
     @Test void recentRecordsAreBoundedOrderedAndExposeLatestStateOnly() throws Exception {
-        UUID org = organization.current().getId();
+        UUID org = orgId;
         UUID oldest = null;
         for (int i = 0; i < 9; i++) {
             UUID id = document(org, false, "Not exposed in feed", NOW.minusSeconds(100 - i));
@@ -146,7 +161,7 @@ class DashboardIntegrationTest {
         }
         jdbc.update("update documents set title = 'Latest archived source', archived = true, updated_at = ? where id = ?",
             java.sql.Timestamp.from(NOW), oldest);
-        mvc.perform(get("/api/dashboard")).andExpect(status().isOk())
+        mvc.perform(get("/api/dashboard").with(auth)).andExpect(status().isOk())
             .andExpect(jsonPath("$.recentItems.length()").value(8))
             .andExpect(jsonPath("$.recentItems[0].id").value(oldest.toString()))
             .andExpect(jsonPath("$.recentItems[0].title").value("Latest archived source"))
@@ -156,13 +171,13 @@ class DashboardIntegrationTest {
     }
 
     @Test void deadlineFeedIsBoundedAndCompletionUpdatesOnNextRequest() throws Exception {
-        UUID org = organization.current().getId();
+        UUID org = orgId;
         UUID project = project(org, "IN_PROGRESS", TODAY);
         for (int i = 1; i < 8; i++) project(org, "DRAFT", TODAY.minusDays(i));
-        mvc.perform(get("/api/dashboard")).andExpect(jsonPath("$.deadlines.length()").value(6))
+        mvc.perform(get("/api/dashboard").with(auth)).andExpect(jsonPath("$.deadlines.length()").value(6))
             .andExpect(jsonPath("$.projects.overdue").value(7));
         jdbc.update("update rfp_projects set status = 'COMPLETED' where id = ?", project);
-        mvc.perform(get("/api/dashboard")).andExpect(jsonPath("$.projects.completed").value(1))
+        mvc.perform(get("/api/dashboard").with(auth)).andExpect(jsonPath("$.projects.completed").value(1))
             .andExpect(jsonPath("$.projects.active").value(7)).andExpect(jsonPath("$.projects.completionRate").value(12.5))
             .andExpect(jsonPath("$.projects.dueSoon").value(0));
     }

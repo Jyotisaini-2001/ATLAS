@@ -11,7 +11,44 @@ Enterprise RFP & Knowledge Intelligence Platform. Java 21 / Spring Boot 3 / Post
 - Question CRUD with section and display order.
 - React project list and questionnaire workspace, including empty/loading/error states.
 
-The Dashboard, Knowledge Library, and document uploads are implemented as Phase 2 features (see below). AI responses, authentication, and reviewer approval remain future work. Project and knowledge statuses are editable tracking fields; they do not represent an enforced human approval workflow. No AI or fabricated response data is included.
+The Dashboard, Knowledge Library, and document uploads are Phase 2. **Session authentication** and **Gemini draft answers** are Phase 3 (see below). Reviewer assignment and approval audit history remain future work. Project and knowledge statuses are editable tracking fields; they do not represent an enforced human approval workflow.
+
+## Authentication
+
+ATLAS uses email/password login with an HTTP session cookie (`JSESSIONID`, `HttpOnly`). All `/api/**` routes require a signed-in user except `/api/health` and `/api/auth/login`.
+
+On startup the app ensures the configured organization exists and, when `ATLAS_ADMIN_EMAIL` / `ATLAS_ADMIN_PASSWORD` are set, creates that admin once if missing. The signed-in user's organization scopes every RFP, knowledge, document, dashboard, and response query.
+
+| Method | Endpoint | Result |
+|---|---|---|
+| POST | `/api/auth/login` | `{email,password}` → user profile + session cookie |
+| POST | `/api/auth/register` | Create a MEMBER in the configured workspace + session cookie |
+| POST | `/api/auth/logout` | Invalidate session |
+| GET | `/api/auth/me` | Current user and organization |
+
+Open [Login](http://127.0.0.1:5173/login) or [Register](http://127.0.0.1:5173/register). Registration joins `ATLAS_ORGANIZATION_NAME` as a member (same shared workspace). Duplicate emails return 409. After sign-in the sidebar shows the organization and user; use **Sign out** to end the session. For a deployed host, bind Spring Boot beyond loopback (or put it behind a reverse proxy) and serve the UI and API same-site so the cookie is sent.
+
+## Gemini draft responses and review
+
+On a project detail page, each question can **Generate with Gemini** using approved knowledge excerpts ranked by simple keyword overlap (no vector database yet). Authors edit drafts, **Submit for review**, and reviewers **Claim**, **Approve**, or **Request changes**. Open [Review Queue](http://127.0.0.1:5173/reviews) for everything waiting on review. A short review history is stored per answer.
+
+Statuses: `DRAFT` → `IN_REVIEW` → `APPROVED`, or `CHANGES_REQUESTED` back to the author. Legacy `READY` rows still load and count as pending until re-submitted.
+
+| Method | Endpoint | Result |
+|---|---|---|
+| GET | `/api/reviews/queue` | Answers in `IN_REVIEW` |
+| GET | `/api/rfps/{projectId}/responses` | All answers for the project |
+| GET | `/api/rfps/{projectId}/questions/{questionId}/response` | One answer |
+| GET | `/api/rfps/{projectId}/questions/{questionId}/response/history` | Review audit events |
+| POST | `/api/rfps/{projectId}/questions/{questionId}/generate` | Retrieve knowledge + call Gemini + upsert DRAFT |
+| PUT | `/api/rfps/{projectId}/questions/{questionId}/response` | Edit draft / changes-requested text |
+| POST | `.../response/submit` | Submit for review |
+| POST | `.../response/claim` | Claim as reviewer |
+| POST | `.../response/approve` | Approve (`note` optional) |
+| POST | `.../response/request-changes` | Send back (`note` required) |
+| POST | `/api/rfps/{projectId}/generate` | Generate for unanswered questions (max 20) |
+
+Set `GEMINI_API_KEY` in `backend/.env`. Optional `GEMINI_MODEL` defaults to `gemini-2.5-flash`. Generation returns 503 if the key is missing, and 422 if no approved knowledge matches the question. Dashboard counts pending (draft/changes requested), awaiting review, and approved answers.
 
 ## Dashboard
 
@@ -171,6 +208,10 @@ DB_USERNAME=atlas_app
 DB_PASSWORD=your-local-password
 SERVER_PORT=8080
 ATLAS_ORGANIZATION_NAME='Local Development'
+ATLAS_ADMIN_EMAIL=admin@example.com
+ATLAS_ADMIN_PASSWORD=change-me-now
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-2.5-flash
 ```
 
 Spring Boot does not automatically load `.env`; the launcher does this explicitly. Without the launcher, supply these environment variables yourself.
@@ -303,8 +344,8 @@ scripts/          Database setup and backend launcher
 - **DTOs at the HTTP boundary:** JPA entities and lazy relationships are never serialized. Business logic and transactions live in the service.
 - **PostgreSQL from the start:** UUID identifiers, foreign keys, indexes, and UTC timestamps. Parent/child deletion happens in one transaction.
 - **Local schema evolution:** Hibernate `ddl-auto=update` is temporary for Phase 1. Adopt Flyway before shared or production environments; Hibernate update is not a migration strategy.
-- **Local organization:** configuration chooses a single development organization. This is not authenticated tenant isolation. Keep the app local until authentication and authorization are implemented. Changing the organization name selects/creates another local workspace.
-- **Local network binding:** Spring Boot and Vite listen on loopback. No CORS wildcard is necessary because Vite proxies API requests.
-- **No premature dependencies:** no Gemini client, vector database, document parsers, cache, or queue.
+- **Authenticated organization context:** the signed-in user's organization scopes all data access. Bootstrap creates one admin for `ATLAS_ORGANIZATION_NAME`. Multi-org self-serve signup is not included.
+- **Local network binding:** Spring Boot and Vite listen on loopback. Vite proxies `/api` with credentials so the session cookie works.
+- **Gemini over HTTPS:** draft generation calls Google's Generative Language API when `GEMINI_API_KEY` is set. Semantic/vector retrieval is still future work.
 
 Java 21 is supported by the [Spring Boot 3.5 requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html). Frontend runtime requirements follow [Vite's getting started guide](https://vite.dev/guide/).

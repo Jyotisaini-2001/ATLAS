@@ -12,4 +12,8 @@ public class RfpQuestion extends BaseEntity {
     @Column(nullable = false, length = 200) String section;
     @Column(nullable = false, length = 10000) String questionText;
     @Column(nullable = false) int displayOrder;
+
+    public RfpProject getProject() { return project; }
+    public String getSection() { return section; }
+    public String getQuestionText() { return questionText; }
 }

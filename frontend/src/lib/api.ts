@@ -1,7 +1,28 @@
 import axios from 'axios';
 import type { Page, Project, ProjectInput, Question, QuestionInput } from '../types/api';
 
-export const api = axios.create({ baseURL: '/api', timeout: 15000 });
+export const api = axios.create({
+  baseURL: '/api',
+  timeout: 60000,
+  withCredentials: true,
+});
+
+api.interceptors.response.use(
+  response => response,
+  error => {
+    if (axios.isAxiosError(error) && error.response?.status === 401
+      && !error.config?.url?.includes('/auth/login')
+      && !error.config?.url?.includes('/auth/register')
+      && !error.config?.url?.includes('/auth/me')
+      && typeof window !== 'undefined'
+      && !window.location.pathname.startsWith('/login')
+      && !window.location.pathname.startsWith('/register')) {
+      window.location.assign('/login');
+    }
+    return Promise.reject(error);
+  },
+);
+
 export function errorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     const fields = error.response?.data?.errors;
@@ -10,6 +31,7 @@ export function errorMessage(error: unknown): string {
   }
   return 'Something went wrong. Please try again.';
 }
+
 export const rfps = {
   list: async (params: Record<string, string | number>) => (await api.get<Page<Project>>('/rfps', { params })).data,
   get: async (id: string) => (await api.get<Project>(`/rfps/${id}`)).data,

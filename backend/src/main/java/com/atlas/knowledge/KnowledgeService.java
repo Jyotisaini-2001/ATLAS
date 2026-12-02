@@ -1,7 +1,7 @@
 package com.atlas.knowledge;
 
+import com.atlas.auth.OrganizationContext;
 import com.atlas.common.PageView;
-import com.atlas.config.DevelopmentOrganization;
 import static com.atlas.knowledge.KnowledgeDtos.*;
 import jakarta.persistence.criteria.JoinType;
 import java.util.*;
@@ -16,9 +16,9 @@ import org.springframework.web.server.ResponseStatusException;
 @Transactional(readOnly = true)
 public class KnowledgeService {
     private final KnowledgeRepository entries;
-    private final DevelopmentOrganization organization;
+    private final OrganizationContext organization;
 
-    public KnowledgeService(KnowledgeRepository entries, DevelopmentOrganization organization) {
+    public KnowledgeService(KnowledgeRepository entries, OrganizationContext organization) {
         this.entries = entries;
         this.organization = organization;
     }
@@ -28,7 +28,7 @@ public class KnowledgeService {
         if (!Set.of("updatedAt", "createdAt", "title", "reviewDate").contains(sort)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported sort field.");
         }
-        UUID organizationId = organization.current().getId();
+        UUID organizationId = organization.organizationId();
         Specification<KnowledgeEntry> spec = (root, query, cb) ->
             cb.equal(root.get("organization").get("id"), organizationId);
         // Archived entries are retained and available through the explicit Archived filter.
@@ -63,11 +63,11 @@ public class KnowledgeService {
     }
 
     public List<String> categories() {
-        return entries.findCategories(organization.current().getId());
+        return entries.findCategories(organization.organizationId());
     }
 
     private KnowledgeEntry entry(UUID id) {
-        return entries.findByIdAndOrganizationId(id, organization.current().getId())
+        return entries.findByIdAndOrganizationId(id, organization.organizationId())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Knowledge entry not found."));
     }
 
@@ -76,21 +76,21 @@ public class KnowledgeService {
     @Transactional
     public EntryView create(EntryInput input) {
         var entry = new KnowledgeEntry();
-        entry.organization = organization.current();
+        entry.organization = organization.organization();
         apply(entry, input);
         return EntryView.from(entries.saveAndFlush(entry));
     }
 
     @Transactional
     public EntryView createFromDocument(com.atlas.document.Document document, EntryInput input) {
-        if (!document.getOrganizationId().equals(organization.current().getId())) {
+        if (!document.getOrganizationId().equals(organization.organizationId())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found.");
         }
         if (input.status() != KnowledgeStatus.DRAFT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Imported knowledge must start as Draft.");
         }
         var entry = new KnowledgeEntry();
-        entry.organization = organization.current();
+        entry.organization = organization.organization();
         entry.sourceDocument = document;
         apply(entry, input);
         return EntryView.from(entries.saveAndFlush(entry));
